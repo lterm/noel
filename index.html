@@ -111,8 +111,10 @@ span.slip{cursor:default}
   <section class="view" id="v-ring" hidden>
     <div class="ring" id="ring">
       <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="path" id="path" cx="50" cy="50" r="36"/></svg>
-      <div class="centre"><strong id="count">0/5</strong></div>
+      <div class="centre"><button class="main-btn" id="copy" type="button">Copier le lien</button></div>
     </div>
+    <input id="url" readonly aria-label="Lien à partager" hidden>
+    <p class="note" style="text-align:center">Touchez une forme pour voir son code.</p>
     <div class="row" style="justify-content:center"><button class="ghost" id="restart" type="button">Refaire</button></div>
   </section>
 
@@ -125,21 +127,12 @@ span.slip{cursor:default}
   <div class="card" id="card"></div>
 </div>
 
-
 <script>
 {
   const N = 5;
   const HOME = location.origin + location.pathname;
   const SAMPLE = ['Louise', 'Claire', 'Jean-Luc', 'Simon', 'Lucie'];
-  const LINES = [
-    'Que ton présent lui ressemble.',
-    'Écoute ce qui ne se dit pas.',
-    'Un petit rien, choisi avec soin.',
-    'Garde le secret comme on garde le feu.',
-    'Cherche ce qui ferait naître un sourire en décembre.',
-    'Le plus beau papier, c’est l’attention.'
-  ];
-  const KEY = 'ronde-cadeaux-v4';
+  const KEY = 'noel-2026-v5';
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   // Une forme et une couleur par personne, dans l'ordre de la liste.
@@ -153,10 +146,10 @@ span.slip{cursor:default}
   ];
   const shape = i => { const k = Number.isInteger(i) && i >= 0 && i < N ? i : 0; return `<svg class="shape" viewBox="0 0 100 100" style="--c:${COLORS[k]}" aria-hidden="true">${FORMS[k]}</svg>`; };
 
-  /* Chaque carte tient dans le #nom de l'adresse, écrite en base 36.
-     Partie visible, simplement brouillée : [prénom, sa forme, les cinq prénoms].
-     Partie secrète, chiffrée en AES-GCM avec une clé tirée du code à 6 chiffres : [destinataire, sa forme, mot pour tous].
-     Sans le code, le lien ne dit pas à qui offrir. */
+  /* Un seul lien pour tout le monde, écrit en base 36 dans le #nom de l'adresse.
+     Partie visible, simplement brouillée : [les cinq prénoms, mot pour tous].
+     Puis cinq cartes, chacune chiffrée en AES-GCM avec une clé tirée du code à 6 chiffres de sa personne :
+     [qui offre, à qui, sa forme]. Le code tapé ouvre la seule carte qu'il déchiffre. */
   const TE = new TextEncoder(), TD = new TextDecoder();
   const ks = (seed, i) => (seed * 73 + i * 151 + ((i * i) % 37) * 29) & 255;
   const rand = n => crypto.getRandomValues(new Uint8Array(n));
@@ -173,36 +166,50 @@ span.slip{cursor:default}
     const base = await crypto.subtle.importKey('raw', TE.encode(pin), 'PBKDF2', false, ['deriveKey']);
     return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, [use]);
   };
-  const seal = async (pub, secret, pin) => {
+  const seal = async (secret, pin) => {
     const salt = rand(8), iv = rand(12);
     const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await keyOf(pin, salt, 'encrypt'), TE.encode(JSON.stringify(secret))));
-    const seed = 1 + Math.floor(Math.random() * 255);
-    const p = TE.encode(JSON.stringify(pub)).map((b, i) => b ^ ks(seed, i));
-    return toB36(Uint8Array.from([2, ...salt, ...iv, ct.length >> 8, ct.length & 255, ...ct, seed, ...p]));
+    return [...salt, ...iv, ct.length >> 8, ct.length & 255, ...ct];
   };
-  const peek = code => {
+  const pack = async (names, mot, secrets, pins) => {
+    const seed = 1 + Math.floor(Math.random() * 255);
+    const pub = [...TE.encode(JSON.stringify([names, mot]))].map((b, i) => b ^ ks(seed, i));
+    const cards = await Promise.all(secrets.map((s, i) => seal(s, pins[i])));
+    return toB36(Uint8Array.from([3, seed, pub.length >> 8, pub.length & 255, ...pub, ...cards.flat()]));
+  };
+  const unpack = code => {
     try {
       const b = fromB36(code);
-      if (!b || b[0] !== 2) return null;
-      const salt = b.slice(1, 9), iv = b.slice(9, 21), len = (b[21] << 8) | b[22];
-      const ct = b.slice(23, 23 + len), seed = b[23 + len];
-      const pub = JSON.parse(TD.decode(b.slice(24 + len).map((x, i) => x ^ ks(seed, i))));
-      const ok = Array.isArray(pub) && typeof pub[0] === 'string' && Array.isArray(pub[2]) && pub[2].length === N && pub[2].every(x => typeof x === 'string');
-      return ok ? { pub, salt, iv, ct } : null;
+      if (!b || b[0] !== 3) return null;
+      const seed = b[1], plen = (b[2] << 8) | b[3];
+      const pub = JSON.parse(TD.decode(b.slice(4, 4 + plen).map((x, i) => x ^ ks(seed, i))));
+      const names = pub[0];
+      if (!Array.isArray(names) || names.length !== N || !names.every(x => typeof x === 'string')) return null;
+      const cards = [];
+      let p = 4 + plen;
+      for (let k = 0; k < N; k++) {
+        const salt = b.slice(p, p + 8), iv = b.slice(p + 8, p + 20), len = (b[p + 20] << 8) | b[p + 21];
+        cards.push({ salt, iv, ct: b.slice(p + 22, p + 22 + len) });
+        p += 22 + len;
+      }
+      return { names, mot: typeof pub[1] === 'string' ? pub[1] : '', cards };
     } catch (e) { return null; }
   };
   const unseal = async (card, pin) => {
     try {
       const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: card.iv }, await keyOf(pin, card.salt, 'decrypt'), card.ct);
       const s = JSON.parse(TD.decode(raw));
-      return Array.isArray(s) && typeof s[0] === 'string' ? s : null;
+      return Array.isArray(s) && typeof s[1] === 'string' ? s : null;
     } catch (e) { return null; }
   };
-  const newPin = () => String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0');
   const fmtPin = p => p.slice(0, 3) + ' ' + p.slice(3);
-  const linkOf = code => `${HOME}#s-${code}`;
+  const newPins = () => {
+    const set = new Set();
+    while (set.size < N) set.add(String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, '0'));
+    return [...set];
+  };
 
-  let state = { step: 'names', names: SAMPLE.slice(), mot: '', codes: [], pins: [], sent: [] };
+  let state = { step: 'names', names: SAMPLE.slice(), mot: '', code: '', pins: [], seen: [] };
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} };
   const load = () => { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && Array.isArray(s.names) && s.names.length === N) return s; } catch (e) {} return null; };
 
@@ -222,32 +229,25 @@ span.slip{cursor:default}
     $('mot').value = state.mot || '';
   };
 
+  // La ronde : les cinq formes en cercle. me souligne un prénom ; onPick rend les formes touchables.
+  const ringOf = (names, me, seen) => names.map((n, i) => {
+    const t = -Math.PI / 2 + i * 2 * Math.PI / N;
+    const cls = 'slip' + (i === me ? ' me' : '') + (seen && seen[i] ? ' sent' : '');
+    const tag = seen ? 'button' : 'span';
+    return `<${tag} class="${cls}" data-i="${i}" ${seen ? 'type="button" aria-label="Code de ' + esc(n) + '"' : ''} style="left:${50 + 36 * Math.cos(t)}%;top:${50 + 36 * Math.sin(t)}%"><span class="sh">${shape(i)}</span><b>${esc(n)}</b></${tag}>`;
+  }).join('');
+
   const renderRing = () => {
     const ring = $('ring');
     ring.querySelectorAll('.slip').forEach(b => b.remove());
-    state.names.forEach((n, i) => {
-      const a = -Math.PI / 2 + i * 2 * Math.PI / N;
-      const b = document.createElement('button');
-      const sent = state.sent[i];
-      b.type = 'button';
-      b.className = 'slip' + (sent ? ' sent' : '');
-      b.style.left = (50 + 36 * Math.cos(a)) + '%';
-      b.style.top = (50 + 36 * Math.sin(a)) + '%';
-      b.setAttribute('aria-label', `Papier de ${n}${sent ? ', lien déjà envoyé' : ''}`);
-      b.innerHTML = `<span class="sh">${shape(i)}</span><b></b>`;
-      b.querySelector('b').textContent = n;
-      b.addEventListener('click', () => share(i));
-      ring.appendChild(b);
-    });
-    const k = state.sent.filter(Boolean).length;
-    const all = k === N;
-    $('count').textContent = `${k}/${N}`;
-    $('path').classList.toggle('done', all);
+    ring.querySelector('svg').insertAdjacentHTML('afterend', ringOf(state.names, -1, state.seen));
+    ring.querySelectorAll('.slip').forEach(b => b.addEventListener('click', () => showPin(+b.dataset.i)));
+    $('path').classList.toggle('done', state.seen.filter(Boolean).length === N);
     $('title').textContent = 'Noël 2026';
     $('lead').textContent = '';
   };
 
-  const veil = html => { $('card').innerHTML = html; $('veil').hidden = false; $('veil').classList.remove('open'); };
+  const veil = html => { $('card').innerHTML = html; $('veil').hidden = false; };
   const closeVeil = focusIdx => {
     $('veil').hidden = true;
     $('card').innerHTML = '';
@@ -255,83 +255,42 @@ span.slip{cursor:default}
     if (focusIdx != null) $('ring').querySelectorAll('.slip')[focusIdx]?.focus();
   };
 
-  const share = i => {
-    const n = state.names[i];
-    const url = linkOf(state.codes[i]);
-    const msg = `${n}, pour Noël 2026 : ${url}`;
+  // Le code d'une personne, à lui envoyer par SMS.
+  const showPin = i => {
     veil(`
       <div class="head">${shape(i)}</div>
       <h2></h2>
       <div class="pin"><small>Code à envoyer par SMS</small><strong id="pinv"></strong></div>
-      <div class="row" style="justify-content:center">
-        <a class="main-btn pill" id="mail">Envoyer le lien</a>
-      </div>
-      <input id="url" readonly aria-label="Message à envoyer" hidden>
-      <div class="row" style="justify-content:center">
-        <button class="ghost" id="here" type="button">Ouvrir ici</button>
-        <button class="ghost" id="no" type="button">Fermer</button>
-      </div>`);
-    $('card').querySelector('h2').textContent = n;
+      <button class="ghost" id="no" type="button">Fermer</button>`);
+    $('card').querySelector('h2').textContent = state.names[i];
     $('pinv').textContent = fmtPin(state.pins[i]);
-    const mark = () => { state.sent[i] = true; save(); };
-    $('url').value = msg;
-    $('mail').href = 'mailto:?subject=' + encodeURIComponent('Noël 2026') + '&body=' + encodeURIComponent(msg);
-    $('mail').target = '_blank'; $('mail').rel = 'noopener';
-    // Ouvre le mail et copie le message : si la messagerie ne s'ouvre pas, il reste à le coller.
-    $('mail').addEventListener('click', () => {
-      mark();
-      navigator.clipboard.writeText(msg).then(() => { $('mail').textContent = 'Message copié'; })
-        .catch(() => { $('url').hidden = false; $('url').focus(); $('url').select(); });
-    });
-    $('here').addEventListener('click', () => ask(i));
+    state.seen[i] = true; save();
     $('no').addEventListener('click', () => closeVeil(i));
-    $('mail').focus();
+    $('no').focus();
   };
 
-  const ask = i => {
-    const n = state.names[i];
-    veil(`
-      <div class="head">${shape(i)}</div>
-      <h2></h2>
-      <div class="row" style="justify-content:center">
-        <button class="main-btn" id="yes" type="button">Ouvrir</button>
-        <button class="ghost" id="no" type="button">Annuler</button>
-      </div>`);
-    $('card').querySelector('h2').textContent = `${n} ?`;
-    $('yes').addEventListener('click', async () => {
-      const a = await unseal(peek(state.codes[i]), state.pins[i]);
-      if (!a) return;
-      $('card').innerHTML = sheet(a) + '<button class="main-btn" id="fold" type="button">Replier</button>';
-      $('veil').classList.add('open');
-      state.sent[i] = true; save();
-      $('fold').addEventListener('click', () => closeVeil(i));
-      $('fold').focus();
-    });
-    $('no').addEventListener('click', () => closeVeil(i));
-    $('yes').focus();
-  };
+  $('copy').addEventListener('click', async () => {
+    const url = `${HOME}#s-${state.code}`;
+    try { await navigator.clipboard.writeText(url); $('copy').textContent = 'Lien copié'; }
+    catch (e) { $('url').value = url; $('url').hidden = false; $('url').focus(); $('url').select(); }
+  });
+  $('url').addEventListener('focus', e => e.target.select());
 
-  const sheet = a => `
-    <p>Tu offres à</p>
-    <div class="sheet"><span class="sh">${shape(a[1])}</span><span class="to">${esc(a[0])}</span>${a[2] ? `<div class="mot-out">${esc(a[2])}</div>` : ''}</div>`;
+  const sheet = (giver, s, mot) => `
+    <p>${esc(giver)}, tu offres à</p>
+    <div class="sheet"><span class="sh">${shape(s[2])}</span><span class="to">${esc(s[1])}</span>${mot ? `<div class="mot-out">${esc(mot)}</div>` : ''}</div>`;
 
-  // La ronde, en lecture seule : les cinq formes, la personne qui ouvre le lien soulignée.
-  const ringOf = (names, me) => names.map((n, i) => {
-    const t = -Math.PI / 2 + i * 2 * Math.PI / N;
-    return `<span class="slip${i === me ? ' me' : ''}" style="left:${50 + 36 * Math.cos(t)}%;top:${50 + 36 * Math.sin(t)}%"><span class="sh">${shape(i)}</span><b>${esc(n)}</b></span>`;
-  }).join('');
-
-  // Vue d'un lien reçu : la ronde, puis le code reçu par SMS, puis un seul papier.
+  // Lien reçu : la ronde, puis le code reçu par SMS, puis une seule carte.
   const showGift = code => {
-    const card = peek(code);
+    const link = unpack(code);
     const g = $('gift');
     g.classList.remove('open');
-    $('title').textContent = card ? 'Noël 2026' : 'Lien incomplet';
+    $('title').textContent = link ? 'Noël 2026' : 'Lien incomplet';
     $('lead').textContent = '';
-    if (!card) { g.innerHTML = ''; return; }
+    if (!link) { g.innerHTML = ''; return; }
     g.innerHTML = `<div class="ring">
         <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="path" cx="50" cy="50" r="36"/></svg>
-        ${ringOf(card.pub[2], card.pub[1])}
+        ${ringOf(link.names, -1, null)}
       </div>
       <form class="unlock" id="unlock" novalidate>
         <input id="pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Code" aria-label="Code reçu par SMS">
@@ -345,11 +304,11 @@ span.slip{cursor:default}
       if (!window.crypto?.subtle) { $('perr').textContent = 'Ouvrez le lien dans un navigateur à jour.'; return; }
       if (pin.length !== 6) { $('pin').classList.add('bad'); $('perr').textContent = 'Six chiffres.'; $('pin').focus(); return; }
       $('open').disabled = true; $('open').textContent = '…';
-      const s = await unseal(card, pin);
+      const found = (await Promise.all(link.cards.map(c => unseal(c, pin)))).find(Boolean);
       $('open').disabled = false; $('open').textContent = 'Ouvrir';
-      if (!s) { $('pin').classList.add('bad'); $('perr').textContent = 'Code incorrect.'; $('pin').select(); return; }
+      if (!found) { $('pin').classList.add('bad'); $('perr').textContent = 'Code incorrect.'; $('pin').select(); return; }
       g.classList.add('open');
-      g.innerHTML = sheet(s) + '<button class="ghost" id="fold" type="button">Replier</button>';
+      g.innerHTML = sheet(link.names[found[0]] ?? '', found, link.mot) + '<button class="ghost" id="fold" type="button">Replier</button>';
       $('fold').addEventListener('click', () => showGift(code));
     });
   };
@@ -380,15 +339,16 @@ span.slip{cursor:default}
       else if (seen.has(k)) { inputs[i].classList.add('bad'); inputs[seen.get(k)].classList.add('bad'); msg = msg || 'Deux noms identiques.'; }
       else seen.set(k, i);
     });
+    if (!msg && !window.crypto?.subtle) msg = 'Ouvrez la page dans un navigateur à jour.';
     $('err').textContent = msg;
     if (msg) { inputs.find(x => x.classList.contains('bad'))?.focus(); return; }
     const mot = $('mot').value.trim();
     const to = draw();
-    const pins = names.map(newPin);
+    const pins = newPins();
     $('go').disabled = true; $('go').textContent = '…';
-    const codes = await Promise.all(names.map((n, i) => seal([n, i, names], [names[to[i]], to[i], mot], pins[i])));
+    const code = await pack(names, mot, names.map((n, i) => [i, names[to[i]], to[i]]), pins);
     $('go').disabled = false; $('go').textContent = 'Tirer au sort';
-    state = { step: 'ring', names, mot, codes, pins, sent: Array(N).fill(false) };
+    state = { step: 'ring', names, mot, code, pins, seen: Array(N).fill(false) };
     save();
     show();
     window.scrollTo(0, 0);
@@ -407,18 +367,19 @@ span.slip{cursor:default}
   $('restart').addEventListener('click', () => {
     veil(`
       <h2>Refaire le tirage ?</h2>
+      <p>Le lien et les codes actuels ne marcheront plus.</p>
       <div class="row" style="justify-content:center">
         <button class="main-btn" id="yes" type="button">Oui</button>
         <button class="ghost" id="no" type="button">Non</button>
       </div>`);
-    $('yes').addEventListener('click', () => { state = { step: 'names', names: state.names, mot: state.mot, codes: [], pins: [], sent: [] }; save(); closeVeil(); show(); });
+    $('yes').addEventListener('click', () => { state = { step: 'names', names: state.names, mot: state.mot, code: '', pins: [], seen: [] }; save(); $('veil').hidden = true; show(); });
     $('no').addEventListener('click', () => closeVeil());
     $('no').focus();
   });
 
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape' || $('veil').hidden) return;
-    ($('no') || $('fold'))?.click();
+    $('no')?.click();
   });
   window.addEventListener('hashchange', show);
 
