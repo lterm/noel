@@ -326,7 +326,7 @@ span.slip{cursor:default}
     const card = peek(code);
     const g = $('gift');
     g.classList.remove('open');
-    $('title').textContent = card ? card.pub[0] : 'Lien incomplet';
+    $('title').textContent = card ? 'Noël 2026' : 'Lien incomplet';
     $('lead').textContent = '';
     if (!card) { g.innerHTML = ''; return; }
     g.innerHTML = `<div class="ring">
