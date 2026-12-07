@@ -1,4 +1,3 @@
-# Noël 2026
 
 Tirage au sort des cadeaux pour cinq personnes, en une seule page statique (`index.html`), publiée avec GitHub Pages.
 
