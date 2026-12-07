@@ -25,7 +25,8 @@ h1{font:700 clamp(32px,7vw,46px)/1.05 Jost,"Futura",system-ui,sans-serif;letter-
 .view{display:flex;flex-direction:column;gap:28px}
 .shape{display:block;width:100%;height:100%;overflow:visible}
 .shape *{fill:var(--c)}
-.sent .shape *,.shape.hollow *{fill:#fff;stroke:var(--c);stroke-width:6;vector-effect:non-scaling-stroke}
+.ring .slip .shape *{fill:#fff;stroke:var(--c);stroke-width:3;vector-effect:non-scaling-stroke;transition:fill .6s}
+.ring .slip.filled .shape *{fill:var(--c)}
 ol.names{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 ol.names li{display:flex;align-items:center;gap:16px}
 ol.names .mark{flex:none;width:26px;height:26px}
@@ -229,18 +230,18 @@ span.slip{cursor:default}
     $('mot').value = state.mot || '';
   };
 
-  // La ronde : les cinq formes en cercle. me souligne un prénom ; onPick rend les formes touchables.
-  const ringOf = (names, me, seen) => names.map((n, i) => {
+  // La ronde : cinq formes vides en cercle ; filled[i] remplit une forme, me souligne un prénom, clickable en fait des boutons.
+  const ringOf = (names, me, filled, clickable) => names.map((n, i) => {
     const t = -Math.PI / 2 + i * 2 * Math.PI / N;
-    const cls = 'slip' + (i === me ? ' me' : '') + (seen && seen[i] ? ' sent' : '');
-    const tag = seen ? 'button' : 'span';
-    return `<${tag} class="${cls}" data-i="${i}" ${seen ? 'type="button" aria-label="Code de ' + esc(n) + '"' : ''} style="left:${50 + 36 * Math.cos(t)}%;top:${50 + 36 * Math.sin(t)}%"><span class="sh">${shape(i)}</span><b>${esc(n)}</b></${tag}>`;
+    const cls = 'slip' + (i === me ? ' me' : '') + (filled && filled[i] ? ' filled' : '');
+    const tag = clickable ? 'button' : 'span';
+    return `<${tag} class="${cls}" data-i="${i}" ${clickable ? 'type="button" aria-label="Code de ' + esc(n) + '"' : ''} style="left:${50 + 36 * Math.cos(t)}%;top:${50 + 36 * Math.sin(t)}%"><span class="sh">${shape(i)}</span><b>${esc(n)}</b></${tag}>`;
   }).join('');
 
   const renderRing = () => {
     const ring = $('ring');
     ring.querySelectorAll('.slip').forEach(b => b.remove());
-    ring.querySelector('svg').insertAdjacentHTML('afterend', ringOf(state.names, -1, state.seen));
+    ring.querySelector('svg').insertAdjacentHTML('afterend', ringOf(state.names, -1, state.seen, true));
     ring.querySelectorAll('.slip').forEach(b => b.addEventListener('click', () => showPin(+b.dataset.i)));
     $('path').classList.toggle('done', state.seen.filter(Boolean).length === N);
     $('title').textContent = 'Noël 2026';
@@ -280,6 +281,11 @@ span.slip{cursor:default}
     <p>${esc(giver)}, tu offres à</p>
     <div class="sheet"><span class="sh">${shape(s[2])}</span><span class="to">${esc(s[1])}</span>${mot ? `<div class="mot-out">${esc(mot)}</div>` : ''}</div>`;
 
+  // Sur ce téléphone, la carte déjà retournée pour ce lien : sa forme reste remplie et son prénom souligné.
+  const OPENED = 'noel-2026-ouvert';
+  const mine = code => { try { const o = JSON.parse(localStorage.getItem(OPENED)); return o && o.k === code.slice(0, 24) && Number.isInteger(o.i) ? o.i : -1; } catch (e) { return -1; } };
+  const remember = (code, i) => { try { localStorage.setItem(OPENED, JSON.stringify({ k: code.slice(0, 24), i })); } catch (e) {} };
+
   // Lien reçu : la ronde, puis le code reçu par SMS, puis une seule carte.
   const showGift = code => {
     const link = unpack(code);
@@ -288,9 +294,10 @@ span.slip{cursor:default}
     $('title').textContent = link ? 'Noël 2026' : 'Lien incomplet';
     $('lead').textContent = '';
     if (!link) { g.innerHTML = ''; return; }
+    const me = mine(code);
     g.innerHTML = `<div class="ring">
         <svg viewBox="0 0 100 100" aria-hidden="true"><circle class="path" cx="50" cy="50" r="36"/></svg>
-        ${ringOf(link.names, -1, null)}
+        ${ringOf(link.names, me, link.names.map((_, i) => i === me), false)}
       </div>
       <form class="unlock" id="unlock" novalidate>
         <input id="pin" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="Code" aria-label="Code reçu par SMS">
@@ -307,6 +314,7 @@ span.slip{cursor:default}
       const found = (await Promise.all(link.cards.map(c => unseal(c, pin)))).find(Boolean);
       $('open').disabled = false; $('open').textContent = 'Ouvrir';
       if (!found) { $('pin').classList.add('bad'); $('perr').textContent = 'Code incorrect.'; $('pin').select(); return; }
+      remember(code, found[0]);
       g.classList.add('open');
       g.innerHTML = sheet(link.names[found[0]] ?? '', found, link.mot) + '<button class="ghost" id="fold" type="button">Replier</button>';
       $('fold').addEventListener('click', () => showGift(code));
