@@ -25,8 +25,8 @@ h1{font:700 clamp(32px,7vw,46px)/1.05 Jost,"Futura",system-ui,sans-serif;letter-
 .view{display:flex;flex-direction:column;gap:28px}
 .shape{display:block;width:100%;height:100%;overflow:visible}
 .shape *{fill:var(--c)}
-.ring .slip .shape *{fill:#fff;stroke:var(--c);stroke-width:3;vector-effect:non-scaling-stroke;transition:fill .6s}
-.ring .slip.filled .shape *{fill:var(--c)}
+.ring .slip .shape *{fill:var(--c);stroke:var(--c);stroke-width:3;vector-effect:non-scaling-stroke;transition:fill .6s}
+.ring .slip.hollow .shape *{fill:#fff}
 ol.names{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 ol.names li{display:flex;align-items:center;gap:16px}
 ol.names .mark{flex:none;width:26px;height:26px}
@@ -230,10 +230,10 @@ span.slip{cursor:default}
     $('mot').value = state.mot || '';
   };
 
-  // La ronde : cinq formes vides en cercle ; filled[i] remplit une forme, me souligne un prénom, clickable en fait des boutons.
-  const ringOf = (names, me, filled, clickable) => names.map((n, i) => {
+  // La ronde : cinq formes pleines en cercle ; done[i] évide une forme, me souligne un prénom, clickable en fait des boutons.
+  const ringOf = (names, me, done, clickable) => names.map((n, i) => {
     const t = -Math.PI / 2 + i * 2 * Math.PI / N;
-    const cls = 'slip' + (i === me ? ' me' : '') + (filled && filled[i] ? ' filled' : '');
+    const cls = 'slip' + (i === me ? ' me' : '') + (done && done[i] ? ' hollow' : '');
     const tag = clickable ? 'button' : 'span';
     return `<${tag} class="${cls}" data-i="${i}" ${clickable ? 'type="button" aria-label="Code de ' + esc(n) + '"' : ''} style="left:${50 + 36 * Math.cos(t)}%;top:${50 + 36 * Math.sin(t)}%"><span class="sh">${shape(i)}</span><b>${esc(n)}</b></${tag}>`;
   }).join('');
