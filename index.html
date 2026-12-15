@@ -119,6 +119,10 @@ span.slip{cursor:default}
     <div class="row" style="justify-content:center"><button class="ghost" id="restart" type="button">Refaire</button></div>
   </section>
 
+  <section class="view" id="v-hello" hidden>
+    <p class="lead">Ouvre le lien partagé dans le groupe.</p>
+  </section>
+
   <section class="view" id="v-gift" hidden>
     <div class="card" id="gift"></div>
   </section>
@@ -134,6 +138,9 @@ span.slip{cursor:default}
   const HOME = location.origin + location.pathname;
   const SAMPLE = ['Louise', 'Claire', 'Jean-Luc', 'Simon', 'Lucie'];
   const KEY = 'noel-2026-v5';
+  /* Le tirage publié : l'adresse du site, sans rien après, ouvre directement cette ronde.
+     L'écran de préparation n'est accessible qu'à l'adresse du site suivie de #preparer. */
+  const PUBLISHED = '';
   const $ = id => document.getElementById(id);
   const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   // Une forme et une couleur par personne, dans l'ordre de la liste.
@@ -271,7 +278,7 @@ span.slip{cursor:default}
   };
 
   $('copy').addEventListener('click', async () => {
-    const url = `${HOME}#s-${state.code}`;
+    const url = state.code === PUBLISHED ? HOME : `${HOME}#s-${state.code}`;
     try { await navigator.clipboard.writeText(url); $('copy').textContent = 'Lien copié'; }
     catch (e) { $('url').value = url; $('url').hidden = false; $('url').focus(); $('url').select(); }
   });
@@ -323,11 +330,15 @@ span.slip{cursor:default}
 
   const show = () => {
     const h = location.hash.slice(1);
-    const gift = h.startsWith('s-');
-    $('v-gift').hidden = !gift;
-    $('v-names').hidden = gift || state.step !== 'names';
-    $('v-ring').hidden = gift || state.step !== 'ring';
-    if (gift) return showGift(h.slice(2));
+    const prep = h === 'preparer';
+    const code = h.startsWith('s-') ? h.slice(2) : (!prep && PUBLISHED) || '';
+    $('v-gift').hidden = !code;
+    $('v-hello').hidden = !!code || prep;
+    $('v-names').hidden = !prep || state.step !== 'names';
+    $('v-ring').hidden = !prep || state.step !== 'ring';
+    $('veil').hidden = true;
+    if (code) return showGift(code);
+    if (!prep) { $('title').textContent = 'Noël 2026'; $('lead').textContent = ''; return; }
     if (state.step === 'names') {
       renderNames();
       $('title').textContent = 'Noël 2026';
